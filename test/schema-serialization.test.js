@@ -1423,3 +1423,92 @@ test('error responses fall back to the default error serializer when the content
     testDone()
   })
 })
+
+test('content negotiation resolves media-type ranges with exact-type priority', async t => {
+  t.plan(6)
+
+  const fastify = Fastify()
+
+  // The partner API exposes two response structures under the same status:
+  // a broad `application/*` range for vendor JSON variants and an exact
+  // `application/json` structure that must win when the concrete type is
+  // declared exactly.
+  fastify.get('/negotiate', {
+    schema: {
+      response: {
+        200: {
+          content: {
+            'application/*': {
+              schema: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string' },
+                  matchedBy: { type: 'string' }
+                }
+              }
+            },
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string' },
+                  channel: { type: 'string' }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }, (request, reply) => {
+    const accept = request.headers.accept || ''
+
+    if (accept.includes('application/json')) {
+      reply.type('application/json')
+      reply.send({ name: 'alice', channel: 'exact', password: 'SHOULD_NOT_LEAK' })
+      return
+    }
+
+    if (accept.includes('application/vnd.partner+json')) {
+      // The declared range matches this parameterised vendor concrete type.
+      reply.type('application/vnd.partner+json; version=1')
+      reply.send({ name: 'alice', matchedBy: 'type-range', password: 'SHOULD_NOT_LEAK' })
+      return
+    }
+
+    // `text/json` is a concrete type outside the declared `application/*`
+    // range and there is no `*/*` catch-all, so it must stay rejected.
+    reply.type('text/json')
+    reply.send({ name: 'alice', password: 'SHOULD_NOT_LEAK' })
+  })
+
+  // Exact `application/json` takes precedence over the `application/*` range.
+  const exactResponse = await fastify.inject({
+    method: 'GET',
+    url: '/negotiate',
+    headers: { accept: 'application/json' }
+  })
+  t.assert.strictEqual(exactResponse.statusCode, 200)
+  t.assert.deepStrictEqual(exactResponse.json(), { name: 'alice', channel: 'exact' })
+
+  // A concrete vendor type covered only by the range uses the range schema.
+  const rangeResponse = await fastify.inject({
+    method: 'GET',
+    url: '/negotiate',
+    headers: { accept: 'application/vnd.partner+json; version=1' }
+  })
+  t.assert.strictEqual(rangeResponse.statusCode, 200)
+  t.assert.deepStrictEqual(rangeResponse.json(), { name: 'alice', matchedBy: 'type-range' })
+
+  // Adding range support must not open the map to undeclared concrete types.
+  const rejectedResponse = await fastify.inject({
+    method: 'GET',
+    url: '/negotiate',
+    headers: { accept: 'text/json' }
+  })
+  t.assert.strictEqual(rejectedResponse.statusCode, 500)
+  t.assert.strictEqual(
+    rejectedResponse.json().code,
+    'FST_ERR_MISSING_CONTENTTYPE_SERIALIZATION_FN'
+  )
+})

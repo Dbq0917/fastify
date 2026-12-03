@@ -869,13 +869,30 @@ fastify.post('/url', { schema }, handler)
 ```
 
 > When the route declares a per-content-type response schema through `content`,
-> Fastify matches the response `Content-Type` against the declared keys and falls
-> back to `*/*` (if present). If the response `Content-Type` is not declared and
-> there is no `*/*` key, serialization **fails closed**: Fastify throws
+> Fastify resolves the response `Content-Type` with one shared matching rule,
+> applied in this precedence order:
+>
+> 1. an exact `type/subtype` key (for example `application/json`);
+> 2. a type range key such as `application/*`, which matches every subtype of
+>    the same media type (for example `application/vnd.partner+json`);
+> 3. the full wildcard `*/*` catch-all.
+>
+> Parameters do not affect media-type identity: a key declared with parameters
+> (such as `application/vnd.partner+json; version=1`) matches the same
+> `type/subtype` response, and a response carrying parameters (such as
+> `application/json; charset=utf-8`) matches a bare `application/json` key.
+> The first concrete type matched through a range or wildcard is cached in the
+> compiled `statusCode -> mediaType -> serializer` table.
+>
+> If the response `Content-Type` is not covered by any declared key,
+> serialization **fails closed**: Fastify throws
 > `FST_ERR_MISSING_CONTENTTYPE_SERIALIZATION_FN` and replies with a `500` error,
 > instead of silently serializing the payload with `JSON.stringify` (which would
-> bypass the response schema). Every `Content-Type` a route may respond with must
-> be declared, or the route must define a `*/*` catch-all.
+> bypass the response schema). A range only covers its own top-level type, so an
+> undeclared concrete type (for example `text/plain` when only
+> `application/*` is declared) is still rejected. Every `Content-Type` a route
+> may respond with must be covered by an exact key, a matching range or a
+> `*/*` catch-all.
 
 #### Serializer Compiler
 <a id="schema-serializer"></a>

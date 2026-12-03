@@ -230,3 +230,99 @@ describe('ContentType class cache', () => {
     t.assert.notEqual(contentType1, contentType2)
   })
 })
+
+describe('resolveContentSerializer media-type matching', () => {
+  const exactSerializer = () => 'exact'
+  const rangeSerializer = () => 'range'
+  const wildcardSerializer = () => 'wildcard'
+  const parameterizedSerializer = () => 'parameterized'
+
+  test('prefers the exact type over a type range and the full wildcard', (t) => {
+    const contentMap = {
+      'application/*': rangeSerializer,
+      '*/*': wildcardSerializer,
+      'application/json': exactSerializer
+    }
+
+    t.assert.strictEqual(
+      ContentType.resolveContentSerializer(contentMap, 'application/json'),
+      exactSerializer
+    )
+    t.assert.strictEqual(contentMap['application/json'], exactSerializer)
+  })
+
+  test('matches a concrete vendor type against a type range and backfills it', (t) => {
+    const contentMap = { 'application/*': rangeSerializer }
+
+    t.assert.strictEqual(
+      ContentType.resolveContentSerializer(contentMap, 'application/vnd.partner+json'),
+      rangeSerializer
+    )
+    // The first concrete hit is cached in the second cell of the
+    // status-code/media-type compiled cache.
+    t.assert.strictEqual(contentMap['application/vnd.partner+json'], rangeSerializer)
+
+    // The backfilled concrete cell resolves through the exact path afterwards.
+    t.assert.strictEqual(
+      ContentType.resolveContentSerializer(contentMap, 'application/vnd.partner+json; charset=utf-8'),
+      rangeSerializer
+    )
+  })
+
+  test('falls back to the full wildcard when no exact or range entry matches', (t) => {
+    const contentMap = { 'text/*': rangeSerializer, '*/*': wildcardSerializer }
+
+    t.assert.strictEqual(
+      ContentType.resolveContentSerializer(contentMap, 'application/hal+json'),
+      wildcardSerializer
+    )
+    t.assert.strictEqual(contentMap['application/hal+json'], wildcardSerializer)
+  })
+
+  test('does not let a type range cross the top-level media type', (t) => {
+    const contentMap = { 'application/*': rangeSerializer }
+
+    t.assert.strictEqual(
+      ContentType.resolveContentSerializer(contentMap, 'text/plain'),
+      undefined
+    )
+    t.assert.equal(Object.prototype.hasOwnProperty.call(contentMap, 'text/plain'), false)
+  })
+
+  test('matches a parameterised declared type on its type/subtype', (t) => {
+    const contentMap = { 'application/vnd.partner+json; version=1': parameterizedSerializer }
+
+    t.assert.strictEqual(
+      ContentType.resolveContentSerializer(contentMap, 'application/vnd.partner+json'),
+      parameterizedSerializer
+    )
+    t.assert.strictEqual(
+      ContentType.resolveContentSerializer(
+        contentMap,
+        'application/vnd.partner+json; version=1; charset=utf-8'
+      ),
+      parameterizedSerializer
+    )
+    t.assert.strictEqual(contentMap['application/vnd.partner+json'], parameterizedSerializer)
+  })
+
+  test('matches case-insensitively', (t) => {
+    const contentMap = { 'Application/JSON': exactSerializer }
+
+    t.assert.strictEqual(
+      ContentType.resolveContentSerializer(contentMap, 'application/json'),
+      exactSerializer
+    )
+  })
+
+  test('returns undefined for an undeclared concrete type and invalid maps', (t) => {
+    const contentMap = { 'application/json': exactSerializer }
+
+    t.assert.strictEqual(
+      ContentType.resolveContentSerializer(contentMap, 'application/other+json'),
+      undefined
+    )
+    t.assert.strictEqual(ContentType.resolveContentSerializer(undefined, 'application/json'), undefined)
+    t.assert.strictEqual(ContentType.resolveContentSerializer(null, 'application/json'), undefined)
+  })
+})
